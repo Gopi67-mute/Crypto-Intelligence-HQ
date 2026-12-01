@@ -41,7 +41,8 @@ Foundation v1.0 is being built in reviewable milestones. Current state:
 | --- | --- |
 | M0 — Repository foundation and environment baseline | ✅ done |
 | M1 — Backend core (config, logging, health) | ✅ done |
-| M2 — Persistence (models, migrations, Redis) | ⬜ not started |
+| M2a — Local infrastructure (PostgreSQL + Redis in Docker) | 🟨 in review |
+| M2b — Persistence (models, migrations, Redis client) | ⬜ not started |
 | M3 — Authentication foundation | ⬜ not started |
 | M4 — Deterministic risk engine | ⬜ not started |
 | M5 — Approval workflow and audit trail | ⬜ not started |
@@ -49,14 +50,16 @@ Foundation v1.0 is being built in reviewable milestones. Current state:
 | M7 — Adapter interfaces and mocks | ⬜ not started |
 | M8 — WebSocket, notifications, Telegram | ⬜ not started |
 | M9 — Frontend application | ⬜ scaffold adopted, pages not built |
-| M10 — Observability, Compose, acceptance report | ⬜ not started |
+| M10 — Observability, docs, acceptance report | ⬜ not started |
 
 Full plan: [`docs/MILESTONES.md`](docs/MILESTONES.md).
 
-The backend starts and serves health and system endpoints. It does **not** yet
-connect to PostgreSQL or Redis, authenticate anyone, or contain any risk,
-approval or trading logic. Nothing in this README describes functionality that
-does not exist.
+The backend starts and serves health and system endpoints. PostgreSQL and Redis
+now **run** locally (M2 part A), but the application does not yet **connect** to
+either — there is no engine, no model, no migration and no Redis client until M2
+part B, and readiness reports both components as `not_yet_covered` rather than
+healthy. Nothing is authenticated, and there is no risk, approval or trading
+logic. Nothing in this README describes functionality that does not exist.
 
 ---
 
@@ -67,24 +70,35 @@ does not exist.
 | Windows 11 | 10.0.26300 | Locked target environment |
 | Python 3.12 | 3.12.10 | **Required**; not 3.13+ — see [ADR-001](docs/DECISIONS.md) |
 | Node.js 20+ | 24.14.1 | For the Next.js frontend |
-| PostgreSQL 16+ | 17 (service running) | Local install, port 5432 |
-| Redis | ❌ **not installed** | Required before M2 — see below |
+| Docker Desktop | 4.101.0, engine 29.10.1, Compose v5.8.1 | Runs this project's PostgreSQL and Redis |
+| PostgreSQL 16+ | 17.10 in Docker, on **port 5433** | Started by `scripts/infra.ps1` |
+| Redis | 8.4 in Docker, on port 6379 | Password required ([ADR-011](docs/DECISIONS.md)) |
 | Git | 2.52.0 | |
 
-### Redis is not yet available
+### Two PostgreSQL servers run on this machine — know which is which
 
-Redis is a locked architectural dependency (cache, background coordination,
-event fan-out) but is not installed, and there is no official native Windows
-build. Install **one** of:
+| Port | Server | Used by this project? |
+| --- | --- | --- |
+| **5433** | PostgreSQL 17.10 in Docker, volume `crypto-intel-hq-postgres-data` | **Yes.** This is the application database. |
+| 5432 | Pre-existing native install, service `postgresql-x64-17` | **No.** Never connected to, reconfigured, read, migrated or stopped. |
 
-1. **Docker Desktop** — recommended; also satisfies the Docker Compose
-   deliverable in M10.
-2. **Memurai** — native Windows service, Redis-compatible.
-3. **WSL2** + `sudo apt install redis-server`.
+This separation is deliberate ([ADR-011](docs/DECISIONS.md)): two servers with
+separate data directories, so nothing this project does — including
+`infra.ps1 destroy`, which deletes volumes — can reach data on 5432.
 
-Until then, the backend reports Redis as `UNAVAILABLE` and — per the fail-closed
-rule — an unavailable Redis **blocks new trade proposals**. It does not
-degrade silently. See [ADR-002](docs/DECISIONS.md).
+`POSTGRES_PORT` therefore defaults to **5433**, in `.env.example` and in the
+application's own defaults. If you set it to 5432, you are pointing the
+application at an unrelated database; `scripts/infra.ps1` refuses to run when
+`.env` disagrees with the published port.
+
+### Redis authentication is mandatory
+
+`REDIS_PASSWORD` must be set. Docker Compose **refuses to resolve the
+configuration** without it rather than starting an open server, and there is no
+unauthenticated fallback at any layer ([ADR-011](docs/DECISIONS.md)).
+
+Per the fail-closed rule, an unavailable Redis **blocks new trade proposals**.
+It does not degrade silently ([ADR-002](docs/DECISIONS.md)).
 
 ---
 
@@ -108,10 +122,11 @@ SQLAlchemy without its Cython extensions (required on this machine — see
 Expected final output:
 
 ```
-13 passed, 0 failed, 1 unavailable (optional)
+12 passed, 0 failed, 2 unavailable (optional)
 ```
 
-The one unavailable item is the Redis listener, until you install Redis.
+The two unavailable items are the PostgreSQL and Redis listeners, until you
+start the infrastructure in step 3.
 
 ### 2. Local configuration
 
@@ -120,40 +135,68 @@ Copy-Item .env.example .env
 ```
 
 Then edit `.env` and set local values. `.env` is git-ignored and must never be
-committed.
+committed. **Copying the example file is not enough to start** — three values
+are placeholders that are actively rejected.
 
-- Generate `SECRET_KEY`:
-  ```powershell
-  .\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(64))"
-  ```
-- Set `POSTGRES_PASSWORD` to the password of the application database role
-  created in step 3.
+Generate each of these yourself; they are never stored in the repository:
+
+```powershell
+.\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(64))"   # SECRET_KEY
+.\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(32))"   # POSTGRES_PASSWORD
+.\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(32))"   # REDIS_PASSWORD
+```
+
+- `POSTGRES_PASSWORD` is used **twice**: Docker Compose creates the database
+  role with it on first start, and the application then connects with it. Keep
+  both in step by keeping it in this one file.
+- `REDIS_PASSWORD` is required. Without it, Redis will not start at all.
+- Leave `POSTGRES_PORT=5433`.
 - Leave every API key blank for now. The application runs on public market data
   and reports unconfigured integrations as `UNAVAILABLE`.
 
 **Never** paste real credentials into chat, commits, logs, screenshots or
 issues. Never put a Solana private key or seed phrase in this repository.
 
-### 3. Application database
-
-PostgreSQL on this machine uses `scram-sha-256`, so a password is required. Run
-this yourself and choose your own password — it is not stored in the repository:
+### 3. Local infrastructure (PostgreSQL and Redis)
 
 ```powershell
-& "C:\Program Files\PostgreSQL\17\bin\psql.exe" -U postgres -h 127.0.0.1
+.\scripts\infra.ps1 up
 ```
 
-Then, at the `postgres=#` prompt:
+This starts the two containers defined in `docker-compose.yml`, waits until
+both report healthy, and then verifies them with real credentialed queries. On
+first run it creates the `crypto_intel_hq` database and the `crypto_intel_app`
+role inside the container, so there is **no manual `psql` setup to do**.
 
-```sql
-CREATE ROLE crypto_intel_app WITH LOGIN PASSWORD 'choose-your-own-password';
-CREATE DATABASE crypto_intel_hq OWNER crypto_intel_app;
-\c crypto_intel_hq
-GRANT ALL ON SCHEMA public TO crypto_intel_app;
-\q
-```
+| Command | Does |
+| --- | --- |
+| `.\scripts\infra.ps1 config` | Validate files, credentials and exposure rules. Starts nothing. |
+| `.\scripts\infra.ps1 up` | Start both services, wait for health, then verify. |
+| `.\scripts\infra.ps1 status` | Container, health, port and volume state. Starts nothing. |
+| `.\scripts\infra.ps1 verify` | Re-run the credentialed checks against running services. |
+| `.\scripts\infra.ps1 logs` | Tail logs (`-Service postgres` or `-Service redis`). |
+| `.\scripts\infra.ps1 psql` | Interactive `psql` inside the container. |
+| `.\scripts\infra.ps1 redis-cli` | Interactive `redis-cli` inside the container. |
+| `.\scripts\infra.ps1 down` | Stop and remove containers. **Data is kept.** |
+| `.\scripts\infra.ps1 destroy` | Remove containers **and delete all data**. Requires typing the project name. |
 
-Put the same password in `.env` as `POSTGRES_PASSWORD`. Migrations arrive in M2.
+Use the script rather than raw `docker compose`. It locates Docker when it is
+not on `PATH`, refuses to start without the required credentials, asserts that
+nothing is published outside `127.0.0.1` or on port 5432 — checking the
+*merged* configuration, so a local `docker-compose.override.yml` cannot change
+that silently — and verifies readiness instead of assuming it.
+
+What `verify` actually proves, rather than asserts: it authenticates to
+PostgreSQL over TCP as the application role, round-trips a write, checks the
+published mapping and the server time zone, PINGs Redis with its password and
+round-trips a value — and separately confirms that an **unauthenticated** PING
+is refused with `NOAUTH`. Without that last check, a passing PING would mean
+nothing about whether the password is enforced.
+
+Both services bind to `127.0.0.1` only. Neither is reachable from the local
+network or the internet. Data lives in Docker named volumes
+(`crypto-intel-hq-postgres-data`, `crypto-intel-hq-redis-data`), so
+`infra.ps1 down` cannot delete it.
 
 ### 4. Frontend dependencies
 
@@ -234,9 +277,17 @@ Lint and type checks:
 
 Checks the interpreter version, every backend dependency (including exact
 `Decimal` handling, password hashing, and JWT signature rejection), and whether
-the PostgreSQL and Redis listeners are reachable. It reports only what it
-observed: absent optional infrastructure is reported as `UNAVAILABLE`, never as
-a pass. Exit code 0 means all required checks passed.
+the project's PostgreSQL (**5433**) and Redis (6379) listeners are reachable.
+It reports only what it observed: absent optional infrastructure is reported as
+`UNAVAILABLE`, never as a pass. Exit code 0 means all required checks passed.
+
+It deliberately does **not** probe port 5432. That listener belongs to the
+separate native install, so a check against it would pass while telling you
+nothing about the database the application actually uses.
+
+For the infrastructure itself, `scripts\infra.ps1 verify` is the stronger
+check: it authenticates with real credentials rather than confirming that
+something is listening.
 
 ---
 
@@ -250,8 +301,11 @@ a pass. Exit code 0 means all required checks passed.
 ├── .env.example                Example environment file (fake placeholders only)
 ├── .gitignore                  Secrets, keys, build output and local data excluded
 ├── pyproject.toml              pytest, coverage, ruff and mypy configuration
+├── docker-compose.yml          Local infrastructure: PostgreSQL (5433) + Redis
 ├── config/
 │   └── config.yaml             Non-secret structured settings
+├── docker/
+│   └── redis/redis.conf        Redis server config — contains NO credential
 ├── backend/
 │   ├── requirements.txt        Runtime dependencies (range-constrained)
 │   ├── requirements-dev.txt    Test and static-analysis dependencies
@@ -269,6 +323,7 @@ a pass. Exit code 0 means all required checks passed.
 ├── frontend/                   Next.js 16 + TypeScript + Tailwind (scaffold)
 └── scripts/
     ├── setup_backend.ps1       Reproducible backend setup
+    ├── infra.ps1               Local infrastructure management and verification
     └── verify_env.py           Environment verification
 ```
 
@@ -295,15 +350,48 @@ exchange API credentials). See [ADR-005](docs/DECISIONS.md).
 Install Python 3.12 from python.org. The project deliberately does not use the
 newer interpreters also present on this machine ([ADR-001](docs/DECISIONS.md)).
 
-**Redis checks report UNAVAILABLE**
+**PostgreSQL or Redis checks report UNAVAILABLE**
 
-Expected until you install Redis — see *Redis is not yet available* above.
+Expected whenever the infrastructure is stopped. Start it:
+`.\scripts\infra.ps1 up`.
+
+**`docker : The term 'docker' is not recognized`**
+
+Docker Desktop installs per-user and appends its `bin` directory to the user
+`PATH`. A terminal that was already open when it was installed — including an
+attached editor terminal — does not see that change. Open a new terminal, or
+restart VS Code. `scripts/infra.ps1` does not depend on `PATH`: it locates
+`docker.exe` itself, so it keeps working either way.
+
+**`The Docker engine is not reachable`**
+
+Docker Desktop is installed but not running. Start it, wait until it reports
+*Engine running*, then re-run the command.
+
+**`required variable REDIS_PASSWORD is missing a value`**
+
+Working as intended — Compose refuses to start an unauthenticated Redis
+([ADR-011](docs/DECISIONS.md)). Set `REDIS_PASSWORD` in `.env`. The same applies
+to `POSTGRES_PASSWORD`.
+
+**`Port 5433 is already in use`**
+
+Something other than this project's containers holds the port. `infra.ps1`
+names the process. Stop it, or change the published port in
+`docker-compose.yml` **and** `POSTGRES_PORT` in `.env` to match.
 
 **PostgreSQL authentication failed**
 
-Confirm the role and database from step 3 exist and that `POSTGRES_PASSWORD` in
-`.env` matches. The service must be running:
-`Get-Service postgresql-x64-17`.
+Check that `POSTGRES_PASSWORD` in `.env` is the value the container was *first*
+started with. The role is created once, on first start, from whatever
+`POSTGRES_PASSWORD` was then; changing the variable afterwards does not change
+the stored password. To start over with a new password:
+`.\scripts\infra.ps1 destroy` then `up` — this deletes all local data in the
+container, and nothing on port 5432.
+
+Also confirm you are connecting to **5433**. `POSTGRES_PORT=5432` would be
+aiming at the separate native install, whose credentials this project does not
+know.
 
 ---
 

@@ -10,8 +10,156 @@ Dates are UTC.
 
 ## [Unreleased] — Foundation v1.0 in progress
 
-Milestones M2–M10 are not started. See
+M2 part B (persistence) and M3–M10 are not started. See
 [`docs/MILESTONES.md`](docs/MILESTONES.md).
+
+---
+
+## M2 part A — Local infrastructure — 2026-12-01 — in review
+
+Docker Compose for local infrastructure: PostgreSQL and Redis, with management
+and verification tooling. **Specification deliverable 23, moved here from M10**
+by owner decision, because M2's persistence work cannot be built or honestly
+verified without services this project controls (ADR-011).
+
+No application container, no Dockerfile, no migrations, no models and no Redis
+application client — those are M2 part B and are deliberately absent.
+
+### Added
+
+- `docker-compose.yml` — exactly two services. PostgreSQL 17.10 published on
+  `127.0.0.1:5433`; Redis 8.4 on `127.0.0.1:6379`. Named volumes, pinned image
+  tags, container healthchecks, `no-new-privileges`, capped log files. No
+  credential in the file: both passwords are interpolated from the git-ignored
+  `.env` using the `${VAR:?message}` **required** form, so Compose refuses to
+  resolve the configuration when either is unset.
+- `docker/redis/redis.conf` — tracked, and contains no credential. The password
+  is appended at runtime inside the container from `REDIS_PASSWORD`. Sets
+  `appendonly yes`, `stop-writes-on-bgsave-error yes` and
+  `maxmemory-policy noeviction`.
+- `scripts/infra.ps1` — `config`, `up`, `down`, `status`, `wait`, `verify`,
+  `logs`, `psql`, `redis-cli`, `destroy`. Locates `docker.exe` without relying
+  on `PATH`; refuses to start on a missing, placeholder, too-short or
+  whitespace-containing credential; asserts the exposure rules against the
+  **merged** configuration so a local override cannot widen them; waits for
+  real container health; then verifies with credentialed queries. `destroy`
+  requires the project name to be typed.
+- `backend/tests/test_infra_compose.py` — 30 static assertions over the tracked
+  files. No Docker required, so they run on a machine with the engine stopped.
+- `docs/DECISIONS.md` — **ADR-011**, recording the owner's four M2 decisions,
+  what is deliberately out of scope, and the consequences. ADR-002 gains a
+  dated update note: its "owner action required" (install a Redis provider) is
+  now done, and its fail-closed rules still stand.
+
+### Changed
+
+- **`POSTGRES_PORT` now defaults to 5433**, in `.env.example` and in
+  `Settings.postgres_port`. The default points at this project's own container,
+  so a forgotten `POSTGRES_PORT` cannot aim the application at the separate
+  native install on 5432.
+- **`REDIS_PASSWORD` is no longer blank in `.env.example`.** It carries an
+  obviously fake placeholder that `infra.ps1` rejects, so copying the example
+  file is not enough to start.
+- `scripts/verify_env.py` probes **5433**, not 5432, and names
+  `scripts/infra.ps1 up` as the remedy. Probing 5432 would have reported a
+  healthy database the application does not use — a check that passes while
+  meaning nothing.
+- `.gitignore` ignores `/docker-compose.override.yml` and `.yaml`: Compose
+  merges that file automatically, making it exactly where a local credential or
+  a wider port binding would be written.
+- `docs/MILESTONES.md` — M2 split into part A (infrastructure, deliverable 23)
+  and part B (persistence, deliverables 4–7). M10 keeps deliverables 21, 22 and
+  24, unchanged.
+- `README.md` — prerequisites, a table naming which PostgreSQL server is which,
+  an infrastructure setup step replacing the manual `psql` role creation, and
+  five new troubleshooting entries.
+
+### Verified
+
+- `pytest` — **263 passed**, 0 failed (233 pre-existing + 30 new).
+- `pytest -m security` — 160 passed, 103 deselected.
+- `ruff check` and `ruff format --check` — clean, 36 files.
+- `mypy --strict` — no issues in 18 source files.
+- `scripts/verify_env.py` — 12 passed, 0 failed, 2 unavailable (optional), exit
+  code 0. The two unavailable items are the not-yet-started listeners.
+- `scripts/infra.ps1 status` — located Docker off-`PATH`, confirmed engine
+  29.10.1 running, reported both containers absent and port 5432 held by the
+  native service, exit code 0.
+- **Fail-closed proven by real Compose output**, not asserted: with `.env`
+  absent, `docker compose` refused to interpolate both
+  `services.postgres.environment.POSTGRES_PASSWORD` and
+  `services.redis.environment.REDIS_PASSWORD`, quoting the custom messages.
+- **Exposure rules proven against the merged configuration**: with throwaway
+  values supplied, `docker compose config` resolved to services
+  `postgres, redis`, `host_ip` `127.0.0.1` on every published port, published
+  ports `5433, 6379`, no `5432`, and no `0.0.0.0` anywhere.
+- Image tags `postgres:17.10-alpine` and `redis:8.4-alpine` confirmed to exist
+  in the registry before being committed.
+
+### Fixed
+
+- **`infra.ps1` aborted on its own diagnostics.** Under
+  `$ErrorActionPreference = 'Stop'`, redirecting a native command's stderr with
+  `2>&1` wraps each line in a `NativeCommandError` and makes it *terminating* —
+  so `docker compose ps` failing to interpolate a missing credential killed the
+  read-only `status` command, and `docker volume inspect` on a not-yet-created
+  volume would have thrown instead of returning a non-zero exit code. Native
+  calls now run through one helper that overrides the preference locally and
+  reports the exit code, which is the actual contract. Found by running the
+  script, not by reading it.
+- Two of the new tests failed on first run and were fixed rather than relaxed:
+  the wildcard-interface check tripped on the compose file's own explanatory
+  comment (comments are now stripped before scanning), and the image-pin check
+  demanded three version components, which would have rejected the correct
+  `postgres:17.10` and `redis:8.4` patch pins.
+
+### Security notes
+
+- No credential is committed. `docker-compose.yml` and
+  `docker/redis/redis.conf` contain none, and the Redis config is asserted free
+  of `requirepass`, `masterauth` and `user` directives by both a test and a
+  runtime check.
+- Redis authentication cannot be skipped. `${REDIS_PASSWORD:?...}` is a startup
+  refusal, not a default. `verify` separately proves an **unauthenticated** PING
+  is refused with `NOAUTH` — without that, a passing PING would say nothing
+  about whether the password is enforced.
+- The Redis password never crosses the host command line. The container expands
+  `$$REDIS_PASSWORD` from its own environment, and the healthcheck and helpers
+  use `REDISCLI_AUTH` rather than `-a`, so it does not appear in `docker
+  inspect` output or an in-container process listing. Tests assert the `$$`
+  escaping in both the command and the healthcheck.
+- **`docker compose config` output contains the interpolated passwords** —
+  verified by command. `infra.ps1` holds it in memory for its checks and never
+  prints it; `config` prints findings only. `.env` is never echoed; the script
+  reports variable *names*, booleans and lengths, never values.
+- Both services are bound to `127.0.0.1`. Nothing is published on `0.0.0.0`,
+  and nothing is published on 5432.
+- The owner's native PostgreSQL on 5432 was not connected to, reconfigured,
+  read, migrated or stopped. It was observed only as a listening port.
+- The separate `Crypto-Arbitrage-Trade` project was not touched. Docker started
+  with no containers, volumes or custom networks, and every object this stack
+  creates carries a `crypto-intel-hq` name.
+- No live-trading or blockchain-execution capability was added. The
+  infrastructure stack is asserted to contain no exchange, node or AI-provider
+  service.
+
+### Known limitations
+
+- **Nothing has been started yet.** Per the review boundary, no container was
+  created, no image pulled and no database initialized. `up` and `verify` are
+  unrun, so "both services healthy" and "Redis connects successfully" are
+  **not** verified.
+- **`.env` does not exist on this machine**, so the infrastructure cannot start
+  until the owner creates it with real `POSTGRES_PASSWORD` and `REDIS_PASSWORD`
+  values. Credentials are never requested in chat and never written by this
+  project.
+- Requiring the Redis credential at *application* startup is deferred to M2
+  part B, where the Redis client is introduced; today no application code
+  connects to Redis at all.
+- Docker Desktop's `PATH` entry has not reached existing shells. `infra.ps1`
+  works regardless; a bare `docker` command needs a new terminal.
+- Backup and restore procedures for these volumes are not written (M10,
+  deliverable 24).
 
 ---
 
@@ -90,6 +238,30 @@ belong to later milestones and are deliberately absent.
   `secrets_registered_for_redaction` matched the credential key patterns, so
   the *count* was replaced with `***REDACTED***`. Renamed to
   `redaction_registry_size`.
+- **`.gitignore` was silently excluding source files.** The M0 pattern
+  `secrets.*` matched `backend/app/core/secrets.py` — the redaction module,
+  the most security-critical file in M1 — so it was absent from the staged
+  file list. Replaced with root-anchored secret *data* patterns
+  (`/secrets.json`, `/secrets.yaml`, …).
+
+  An audit for the same class of fault found more latent cases: unanchored
+  `lib/`, `data/`, `build/`, `dist/`, `env/`, `ENV/`, `out/`, `var/` and
+  friends match at every depth, so `frontend/src/lib/` (a standard Next.js
+  directory M9 will create) and `backend/tests/data/` fixtures would have been
+  dropped too. All build-artefact directory names are now anchored to the
+  repository root. Verified in both directions: conventional source paths are
+  tracked, and `.env`, keys, wallets, caches, `node_modules`, `.venv`,
+  `/data/`, `/logs/`, `/backups/` and build output remain ignored.
+
+  This fault class is worth naming: git reports nothing when a file is
+  ignored, so a dropped source file is invisible in `git status` and survives
+  review. It is more dangerous than a committed build artefact.
+
+  It also had a second, quieter effect: **ruff honours `.gitignore`**, so
+  `secrets.py` was being skipped by lint and format checks as well
+  (`ruff format --check` covered 27 of 28 files). With the ignore rules fixed
+  it is back in scope and passes. mypy does not honour `.gitignore`, so strict
+  type checking had covered it throughout.
 
 ### Security notes
 
