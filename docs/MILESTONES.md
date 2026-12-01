@@ -12,7 +12,7 @@ Status key: **done** · **in review** · **blocked** · **not started**
 | --- | --- | --- | --- |
 | M0 | Repository foundation and environment baseline | 1, 24 (partial) | **done** |
 | M1 | Backend core: config, logging, errors, app factory, health | 3, 8, 21 | **done** |
-| M2 | Persistence: models, migrations, Redis client | 4, 5, 6, 7 | not started |
+| M2 | Local infrastructure and persistence | 4, 5, 6, 7, 23 | **in review** (part A) |
 | M3 | Authentication and authorization foundation | 9 | not started |
 | M4 | Deterministic risk engine | 15 | not started |
 | M5 | Approval workflow and audit trail | 14 | not started |
@@ -20,7 +20,7 @@ Status key: **done** · **in review** · **blocked** · **not started**
 | M7 | Adapter interfaces and mock implementations | 17, 18, 19, 20 | not started |
 | M8 | WebSocket infrastructure, notifications, Telegram foundation | 12, 13 | not started |
 | M9 | Frontend application and 21-page navigation | 2, 10, 11 | not started |
-| M10 | Observability, Docker Compose, docs, acceptance report | 21, 22, 23, 24 | not started |
+| M10 | Observability, docs, acceptance report | 21, 22, 24 | not started |
 
 Testing (deliverable 22) is not a milestone — tests ship inside every milestone,
 per specification §12 and AGENTS.md §9.
@@ -76,22 +76,55 @@ connection, no authentication, no risk engine, no trading logic. The database
 and Redis are declared `not_yet_covered` by the readiness endpoint rather than
 reported healthy.
 
-## M2 — Persistence
+## M2 — Local infrastructure and persistence
+
+Split into two reviewable parts. Deliverable 23 was moved here from M10 by
+[ADR-011](DECISIONS.md), because part B cannot be built or honestly verified
+without the services part A provides. All other M10 deliverables are unchanged.
+
+### M2 part A — local infrastructure (deliverable 23) — **in review**
+
+Docker Compose running exactly two services: PostgreSQL 17 published on
+`127.0.0.1:5433`, and Redis with **mandatory** authentication. Named volumes,
+pinned image tags, container healthchecks, loopback-only exposure, no
+credential in any tracked file. `scripts/infra.ps1` manages it and verifies
+readiness with real credentialed queries rather than assuming that a started
+container is a ready one.
+
+The pre-existing native PostgreSQL service on port 5432 is left untouched: not
+reconfigured, not connected to, not migrated, not stopped.
+
+**Deliberately out of scope here:** no application container or Dockerfile, no
+migrations, no models, no Redis application client. Those are part B.
+
+**Tests:** `backend/tests/test_infra_compose.py` — 30 static assertions over
+the tracked files (service inventory, loopback-only binds, 5432 never
+published, required-credential syntax, no credential in a tracked file, named
+volumes, pinned tags, healthchecks present, `noeviction`, UTC, SCRAM). They
+need no Docker, so they run in CI and on a machine where the engine is stopped.
+
+**Exit criteria:** `infra.ps1 up` brings both services to healthy and
+`infra.ps1 verify` passes every credentialed check, including the proof that an
+unauthenticated Redis connection is refused.
+
+**Owner prerequisite:** `.env` created from `.env.example` with real
+`POSTGRES_PASSWORD` and `REDIS_PASSWORD`. Credentials are never requested in
+chat and never written by this project, so this step cannot be automated.
+
+### M2 part B — persistence (deliverables 4, 5, 6, 7) — not started
 
 Async SQLAlchemy engine and session management; all 25 entities from §8 with
 UUID keys, UTC timestamps, constraints and indexes; Alembic baseline migration;
-Redis client wrapper with explicit availability status (ADR-002); database and
-Redis health surfaced in `/api/v1/health`.
+Redis client wrapper with explicit availability status (ADR-002) and a required
+credential at application startup (ADR-011); database and Redis health surfaced
+in `/api/v1/health`.
 
 **Tests:** migration upgrade and downgrade; constraint enforcement; repository
 round-trips; Redis wrapper reports `UNAVAILABLE` without raising when Redis is
-absent.
+absent; startup refuses an unauthenticated Redis configuration.
 
-**Exit criteria:** migrations run against the local PostgreSQL 17 instance;
-health endpoint reports real component status.
-
-**Owner prerequisite:** application database and role created; password in
-`.env` (see README).
+**Exit criteria:** migrations run against the containerized PostgreSQL 17
+instance on 5433; health endpoint reports real component status.
 
 ## M3 — Authentication and authorization foundation
 
@@ -189,14 +222,17 @@ responsive and accessible.
 double-submit prevention; unavailable-integration rendering; no secrets in
 client bundle.
 
-## M10 — Observability, infrastructure, documentation, acceptance
+## M10 — Observability, documentation, acceptance
 
 Latency metrics with p50/p95/p99, signal-to-approval and
 approval-to-execution timings, data-feed delay; background-task supervision;
-error tracking; Docker Compose for local Redis (and optional PostgreSQL on an
-alternate port); backup and restore procedures; API, configuration, security
+error tracking; backup and restore procedures; API, configuration, security
 and testing guides; final implementation report verifying every §16 acceptance
 criterion by command output.
+
+> Deliverable 23 (Docker Compose for local infrastructure) was delivered in M2
+> part A instead — see [ADR-011](DECISIONS.md). Deliverables 21, 22 and 24
+> remain here, unchanged.
 
 **Exit criteria:** the full automated suite passes and each acceptance
 criterion is individually evidenced — or recorded as an explicit, documented

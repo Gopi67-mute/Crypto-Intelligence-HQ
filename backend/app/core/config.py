@@ -215,8 +215,13 @@ class Settings(BaseSettings):
     refresh_token_ttl_days: Annotated[int, Field(gt=0, le=365)] = 7
 
     # --- PostgreSQL (connected in M2; validated here) ----------------------
+    # 5433, not 5432: the application database is the containerized instance
+    # started by `scripts/infra.ps1`. Port 5432 is a separate, pre-existing
+    # native install that this project never touches (ADR-011). The default is
+    # deliberately the project's own container, so a missing POSTGRES_PORT
+    # cannot point the application at the owner's unrelated database.
     postgres_host: str = "127.0.0.1"
-    postgres_port: Annotated[int, Field(ge=1, le=65_535)] = 5432
+    postgres_port: Annotated[int, Field(ge=1, le=65_535)] = 5433
     postgres_db: str = "crypto_intel_hq"
     postgres_user: str = "crypto_intel_app"
     postgres_password: str = ""

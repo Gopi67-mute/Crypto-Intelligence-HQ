@@ -25,6 +25,13 @@ config/local.*
 config/*.local.yaml
 config/*.local.yml
 
+# Local Docker Compose overrides. Compose merges this file automatically, so it
+# is where a local credential or a wider port binding would end up. Anchored to
+# the root, where Compose looks for it. The tracked docker-compose.yml stays
+# committed; only the local override is ignored.
+/docker-compose.override.yml
+/docker-compose.override.yaml
+
 # --- Keys, wallets, credentials -------------------------------------------
 *.pem
 *.key

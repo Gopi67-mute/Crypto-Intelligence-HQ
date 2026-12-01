@@ -86,6 +86,17 @@ Docker Desktop, which also satisfies deliverable 23. Alternatives: Memurai
 Foundation v1.0 cannot be declared complete until a real connection is
 verified.
 
+> **Update, 2026-12-01 — the owner action is done; see [ADR-011](#adr-011--local-infrastructure-runs-in-docker-compose-and-moves-from-m10-into-m2).**
+> Docker Desktop 4.101.0 is installed (Docker Engine 29.10.1, Compose v5.8.1,
+> WSL2 backend) and the engine runs. Redis is therefore provided by Docker
+> Compose, as the recommended option above anticipated. The reasoning in this
+> ADR is unchanged and still governs behaviour: the Redis client reports an
+> explicit `UNAVAILABLE` status with a reason, never fabricates success, and an
+> unavailable Redis blocks new trade proposals rather than degrading silently.
+> What changed is only that the provider now exists. ADR-011 adds one rule this
+> ADR did not state: Redis must also be **authenticated**, and an unset password
+> is a startup refusal rather than an open server.
+
 ---
 
 ## ADR-003 — Live execution requires a code change, not a configuration flag
@@ -397,3 +408,110 @@ more proposals will arrive without a human having initiated them.
 [MILESTONES.md](MILESTONES.md) already allocates each engine module its own
 package and tests. This ADR exists so that a later milestone does not quietly
 collapse the agent modules into a monolithic scanner for convenience.
+
+---
+
+## ADR-011 — Local infrastructure runs in Docker Compose, and moves from M10 into M2
+
+**Status:** Accepted (owner decision, 2026-12-01)
+
+**Context.** Specification deliverable 23 (§14, "Docker Compose for local
+infrastructure") was scheduled in M10, the last milestone. M2 is persistence:
+the async engine and session management, the §8 entities, the Alembic baseline,
+the Redis client wrapper, and real database and Redis status in
+`/api/v1/health`. Its exit criteria are that *migrations run* and that *the
+health endpoint reports real component status*.
+
+Neither can be done — or honestly evidenced — without a database and a Redis
+that this project controls. Leaving the infrastructure that M2 depends on until
+eight milestones later would have left exactly two options: hand-built local
+services recorded nowhere, or "verified" claims with no reproducible command
+behind them. AGENTS.md §2 rule 11 rules the second one out.
+
+The machine has also changed since [ADR-002](#adr-002--redis-and-docker-are-absent-redis-integration-ships-fail-closed),
+which recorded Docker as absent. Verified by command on 2026-12-01: Docker
+Desktop **4.101.0** is installed per-user at
+`%LOCALAPPDATA%\Programs\DockerDesktop`, the engine is **running** (Docker
+**29.10.1**, Compose **v5.8.1**, WSL2 backend), and the Docker state is empty —
+no containers, no volumes, no custom networks.
+
+**Decision** (each point approved by the owner before implementation):
+
+1. **Deliverable 23 moves from M10 into M2.** Every other M10 deliverable (21,
+   22, 24) is unchanged.
+
+2. **PostgreSQL runs in a container published on `127.0.0.1:5433`, and is the
+   application database from now on.** The pre-existing native PostgreSQL 17
+   service on **5432 is left completely untouched**: not reconfigured, not
+   connected to, not read, not migrated, not stopped. Nothing is migrated out
+   of it either — there is nothing to migrate, because the application role and
+   database were never created there (ADR-000, and the M0 known limitations).
+
+   5433 rather than reusing 5432 is the whole point: two separate servers with
+   separate data directories, so no action this project takes — including
+   `destroy`, which deletes volumes — can reach the owner's data. The cost is
+   that the machine now runs two PostgreSQL servers, which the README names
+   explicitly so the distinction is not rediscovered later under pressure.
+
+3. **Redis authentication is mandatory and fails closed.** `REDIS_PASSWORD` is
+   referenced as `${REDIS_PASSWORD:?...}`, so Compose **refuses to resolve the
+   configuration** when it is unset; there is no unauthenticated start to fall
+   back to. When the application Redis client lands, its credential becomes a
+   startup requirement in configuration validation as well. No layer ever
+   silently connects to an unauthenticated Redis.
+
+   The password is never written into a tracked file and never crosses the host
+   command line. `docker/redis/redis.conf` is committed and contains **no**
+   `requirepass`; the container copies it, appends a `requirepass` line built
+   from its own environment, and starts from that private copy. The healthcheck
+   authenticates through `REDISCLI_AUTH` rather than an `-a` argument, so the
+   credential is not visible in an in-container process listing.
+
+4. **`scripts/infra.ps1` is the supported interface**, not raw `docker compose`.
+   A Compose file can *state* the safety properties; it cannot enforce them. The
+   script adds what the file cannot express: locating Docker when it is not on
+   PATH, refusing to start when a credential is missing or still the example
+   placeholder, asserting the exposure rules against the **merged**
+   configuration (so an untracked `docker-compose.override.yml` cannot quietly
+   republish a service on `0.0.0.0` or on 5432), waiting for real health, and
+   verifying readiness with actual credentialed queries.
+
+5. **Verification means verification.** `infra.ps1 verify` authenticates to
+   PostgreSQL over TCP as the application role, round-trips a write, checks the
+   published mapping and the server time zone, PINGs Redis with its password and
+   round-trips a value — and separately asserts that an **unauthenticated** PING
+   is refused with `NOAUTH`. Without that last check, "PING returned PONG" would
+   pass just as happily against an open server, which is the failure this ADR
+   exists to prevent.
+
+**Deliberately not in scope.** No application container and no Dockerfile: the
+backend runs from `.venv` on the host, where ADR-005's pure-Python SQLAlchemy
+constraint applies. No migration runner, no models, no Redis application client
+— those are the rest of M2. No exchange, node, proxy or monitoring service.
+Nothing in this stack can place an order or sign a transaction, and
+`test_infra_compose.py` asserts the service list stays at exactly two.
+
+**Consequences.**
+
+- `POSTGRES_PORT` defaults to **5433** in both `.env.example` and
+  `Settings.postgres_port`. The default deliberately points at this project's
+  own container, so a missing or forgotten `POSTGRES_PORT` cannot aim the
+  application at the owner's unrelated database. `infra.ps1` additionally
+  refuses to run when `.env` disagrees with the published port.
+- `scripts/verify_env.py` now probes 5433, not 5432. Probing 5432 would have
+  reported a healthy database the application does not use — a check that
+  passes while meaning nothing.
+- `REDIS_PASSWORD` in `.env.example` carries an obviously fake placeholder, and
+  `infra.ps1` rejects it, so copying the example file is not enough to start.
+- `docker-compose.override.yml` is git-ignored: it is exactly where a local
+  credential or a wider port binding would be written.
+- The configuration that `docker compose config` resolves **contains the
+  interpolated passwords**. Verified by command. `infra.ps1` therefore holds it
+  in memory for its checks and never prints it; `config` prints findings only.
+- Image tags are pinned to an exact release (`postgres:17.10-alpine`,
+  `redis:8.4-alpine`), both confirmed to exist in the registry before being
+  committed. A floating tag could change the engine under committed migrations.
+- The acceptance criterion "Redis connects successfully" becomes verifiable.
+  It is **not yet verified**: `.env` does not exist on this machine, and the
+  owner must create it with real credentials. Credentials are never requested
+  in chat and never written by this project.

@@ -143,7 +143,7 @@ def check_sqlalchemy() -> str:
     from sqlalchemy.ext.asyncio import create_async_engine
 
     # Resolves the dialect and driver without opening a connection.
-    create_async_engine("postgresql+asyncpg://user:pw@127.0.0.1:5432/db")
+    create_async_engine("postgresql+asyncpg://user:pw@127.0.0.1:5433/db")
     ext = "cython extensions" if util.has_compiled_ext() else "pure-python fallback"
     return f"sqlalchemy {sqlalchemy.__version__} asyncpg dialect resolved ({ext})"
 
@@ -255,20 +255,27 @@ def _tcp_open(host: str, port: int, timeout: float = 1.5) -> bool:
 
 
 def check_postgres_port() -> str:
-    if not _tcp_open("127.0.0.1", 5432):
+    """Check the PROJECT database on 5433, not the native install on 5432.
+
+    Port 5432 is a separate, pre-existing native PostgreSQL service that this
+    project never connects to, modifies or migrates (ADR-011). Probing it here
+    would report a healthy database that the application does not use.
+    """
+    if not _tcp_open("127.0.0.1", 5433):
         raise Unavailable(
-            "nothing listening on 127.0.0.1:5432 -- is the PostgreSQL service running?"
+            "nothing listening on 127.0.0.1:5433 -- the project database is not "
+            "running. Start it with: .\\scripts\\infra.ps1 up"
         )
-    return "127.0.0.1:5432 accepting TCP connections (credentials not tested here)"
+    return "127.0.0.1:5433 accepting TCP connections (credentials not tested here)"
 
 
 def check_redis_port() -> str:
     if not _tcp_open("127.0.0.1", 6379):
         raise Unavailable(
-            "nothing listening on 127.0.0.1:6379 -- Redis not installed/running "
-            "(ADR-002). Install Docker Desktop, Memurai, or WSL2 redis-server."
+            "nothing listening on 127.0.0.1:6379 -- Redis is not running. Start "
+            "it with: .\\scripts\\infra.ps1 up  (ADR-002, ADR-011)"
         )
-    return "127.0.0.1:6379 accepting TCP connections"
+    return "127.0.0.1:6379 accepting TCP connections (authentication not tested here)"
 
 
 # ---------------------------------------------------------------------------
@@ -291,8 +298,8 @@ def main() -> int:
     checker.check("structlog", check_structlog)
     checker.check("httpx / tenacity / pyyaml", check_support_libs)
     checker.check("pytest", check_pytest)
-    checker.check("postgresql listener", check_postgres_port, required=False)
-    checker.check("redis listener", check_redis_port, required=False)
+    checker.check("postgresql listener (5433)", check_postgres_port, required=False)
+    checker.check("redis listener (6379)", check_redis_port, required=False)
 
     width = max(len(r.name) for r in checker.results)
     print("Crypto Intelligence HQ -- environment verification")

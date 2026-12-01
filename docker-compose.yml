@@ -1,0 +1,167 @@
+# ===========================================================================
+# Crypto Intelligence HQ -- local development infrastructure
+#
+# Specification deliverable 23. Moved from M10 into M2 by ADR-011, because
+# persistence cannot be implemented or verified without a database and Redis.
+#
+# This file starts EXACTLY TWO services: PostgreSQL and Redis. There is no
+# application container, no migration runner, no exchange connectivity and no
+# blockchain node. Nothing defined here can place an order or sign a
+# transaction.
+#
+# SAFETY PROPERTIES -- each one is enforced below and asserted by
+# backend/tests/test_infra_compose.py, so a future edit that removes one fails
+# the test suite:
+#
+#   * Every published port is bound to 127.0.0.1. Never 0.0.0.0, so neither
+#     service is reachable from the local network or the internet.
+#   * PostgreSQL is published on host port 5433. The owner's pre-existing
+#     native PostgreSQL 17 service on 5432 is never touched (ADR-011).
+#   * Redis REQUIRES a password. `${REDIS_PASSWORD:?...}` makes Compose refuse
+#     to start when it is unset -- fail closed, never unauthenticated.
+#   * No credential appears in this file. Secrets are interpolated from the
+#     git-ignored `.env` at the repository root, which Compose reads itself.
+#   * Persistence uses Docker NAMED VOLUMES. No host directory is bind-mounted
+#     over the data directories, and `docker compose down` does not delete
+#     them -- that needs `down -v`, which only `scripts/infra.ps1 destroy`
+#     does, behind a typed confirmation.
+#   * Image tags are pinned to an exact patch version, so a rebuild cannot
+#     silently change the database engine underneath committed migrations.
+#
+# Use `scripts/infra.ps1` rather than raw `docker compose`: it adds the port,
+# credential and real-readiness checks that a Compose file cannot express.
+#
+#   .\scripts\infra.ps1 up
+#   .\scripts\infra.ps1 status
+#   .\scripts\infra.ps1 verify
+# ===========================================================================
+
+name: crypto-intel-hq
+
+services:
+  # -------------------------------------------------------------------------
+  # PostgreSQL -- the application database
+  #
+  # Published on 5433 so it cannot collide with, shadow or modify the native
+  # PostgreSQL 17 install on 5432. The two are entirely separate servers with
+  # separate data directories; nothing is migrated between them.
+  # -------------------------------------------------------------------------
+  postgres:
+    image: postgres:17.10-alpine
+    container_name: crypto-intel-hq-postgres
+    restart: unless-stopped
+    environment:
+      # The database and role are created by the image's entrypoint on first
+      # start, inside this container only.
+      POSTGRES_DB: ${POSTGRES_DB:-crypto_intel_hq}
+      POSTGRES_USER: ${POSTGRES_USER:-crypto_intel_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is not set. Copy .env.example to .env and set it. Refusing to create a database without a password.}
+      # Host (TCP) connections must authenticate with SCRAM, matching the
+      # native instance's policy. Unix-socket connections inside the container
+      # stay on the image default so maintenance commands work; the socket is
+      # not reachable from the host.
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+      # Keep the data directory in a subdirectory of the volume mount point --
+      # the image requires this when the mount point itself is a volume root.
+      PGDATA: /var/lib/postgresql/data/pgdata
+      TZ: UTC
+      PGTZ: UTC
+    command:
+      # Internal timestamps are UTC everywhere (AGENTS.md sec. 5).
+      - postgres
+      - -c
+      - timezone=UTC
+      - -c
+      - log_timezone=UTC
+    ports:
+      # host interface : host port : container port
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      # Connects over TCP inside the container. Reports that the server is
+      # accepting connections; it does not prove credentials work. The
+      # credentialed check is `scripts/infra.ps1 verify`.
+      test:
+        - CMD-SHELL
+        - pg_isready -q -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 1m
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  # -------------------------------------------------------------------------
+  # Redis -- cache, background-job coordination and event fan-out
+  #
+  # The password is never written into a tracked file and never passed on the
+  # host command line. The container reads REDIS_PASSWORD from its own
+  # environment, appends a `requirepass` line to a private copy of the
+  # read-only config, and starts from that copy.
+  # -------------------------------------------------------------------------
+  redis:
+    image: redis:8.4-alpine
+    container_name: crypto-intel-hq-redis
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is not set. Redis authentication is mandatory (ADR-011). Set it in .env -- README.md shows how to generate one. Refusing to start an unauthenticated Redis.}
+    command:
+      # `$$` is an escaped `$`: Compose leaves it alone and the container's
+      # shell expands it, so the password exists only inside the container.
+      - sh
+      - -c
+      - |
+        set -eu
+        umask 077
+        cp /etc/redis/redis.conf /tmp/redis-runtime.conf
+        printf 'requirepass %s\n' "$$REDIS_PASSWORD" >> /tmp/redis-runtime.conf
+        exec redis-server /tmp/redis-runtime.conf
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis-data:/data
+      - ./docker/redis/redis.conf:/etc/redis/redis.conf:ro
+    healthcheck:
+      # redis-cli reads REDISCLI_AUTH from the environment, so the password is
+      # not placed in the command line where `docker inspect` or an in-container
+      # process listing would show it. An unauthenticated PING returns NOAUTH,
+      # which is what proves the requirement is in force.
+      test:
+        - CMD-SHELL
+        - REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli -h 127.0.0.1 ping | grep -q PONG
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+# ---------------------------------------------------------------------------
+# Named volumes. Explicitly named so they are identifiable in `docker volume
+# ls` and cannot be confused with another project's volumes.
+# ---------------------------------------------------------------------------
+volumes:
+  postgres-data:
+    name: crypto-intel-hq-postgres-data
+  redis-data:
+    name: crypto-intel-hq-redis-data
+
+# ---------------------------------------------------------------------------
+# A private bridge network for these two services. No other project joins it.
+# ---------------------------------------------------------------------------
+networks:
+  default:
+    name: crypto-intel-hq-net
