@@ -11,7 +11,16 @@
 !.env.example
 *.env
 secrets/
-secrets.*
+# Secret *data* files at the repository root only. Deliberately NOT a bare
+# `secrets.*`: that also matched source modules such as
+# backend/app/core/secrets.py (the redaction helpers) and silently excluded
+# them from commits.
+/secrets.json
+/secrets.yaml
+/secrets.yml
+/secrets.toml
+/secrets.ini
+/secrets.txt
 config/local.*
 config/*.local.yaml
 config/*.local.yml

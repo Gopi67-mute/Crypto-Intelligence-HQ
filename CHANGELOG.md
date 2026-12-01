@@ -10,8 +10,112 @@ Dates are UTC.
 
 ## [Unreleased] — Foundation v1.0 in progress
 
-Milestones M1–M10 are not started. See
+Milestones M2–M10 are not started. See
 [`docs/MILESTONES.md`](docs/MILESTONES.md).
+
+---
+
+## M1 — Backend core — 2026-12-01
+
+Configuration, logging, errors, the application factory and health endpoints.
+Still no database, Redis, authentication, risk engine or trading logic — those
+belong to later milestones and are deliberately absent.
+
+### Added
+
+- `backend/app/core/config.py` — settings loaded from environment, `.env` and
+  `config/config.yaml` (in that precedence order), validated at startup with
+  actionable, non-secret messages. Field names match `.env.example`
+  one-for-one. Includes `enforce_safety_invariants`, the fail-closed
+  live-execution guard, and a `python -m app.core.config` validation command
+  usable as a deployment gate.
+- `backend/app/core/secrets.py` — redaction primitives: key-name
+  classification, recursive structural redaction, URL password masking, and a
+  `SecretRegistry` that scrubs secrets by value.
+- `backend/app/core/logging.py` — structlog + stdlib logging configured
+  together, so uvicorn and third-party output is structured and redacted too.
+  JSON and console renderers.
+- `backend/app/core/correlation.py` — context-local correlation IDs, with
+  sanitization of client-supplied values.
+- `backend/app/core/errors.py` — typed exception hierarchy with stable error
+  codes, and a `safe_to_expose` flag so internal detail cannot leak through an
+  error body.
+- `backend/app/core/health.py` — component health registry. Checks run
+  concurrently, time out, and fail closed.
+- `backend/app/core/middleware.py` — correlation-ID and request-logging
+  middleware.
+- `backend/app/core/app_factory.py` — `create_app()`; validates configuration
+  before the app exists, then wires middleware, handlers, routes and health.
+- `backend/app/api/error_handlers.py` — the single error envelope.
+- `backend/app/api/v1/health.py` — `/api/v1/health` (liveness, no dependency
+  I/O) and `/api/v1/health/ready` (readiness, 503 when a required component is
+  unhealthy).
+- `backend/app/api/v1/system.py` — `/api/v1/system` and
+  `/api/v1/system/integrations`.
+- `backend/app/dependencies.py`, `backend/app/main.py`, `backend/app/api/v1/router.py`.
+- `config/config.yaml` — non-secret structured settings. Risk limits are
+  deliberately **not** here; they get their own file in M4.
+- `pyproject.toml` — pytest, coverage, ruff and mypy configuration.
+- `.gitattributes` — line-ending normalization, ending the CRLF churn that
+  produced warnings on every `git add`.
+- 233 tests across 7 files, including a static guardrail
+  (`test_no_live_execution_code.py`) that scans the backend for
+  order-placement, transaction-signing and withdrawal calls.
+
+### Verified
+
+- `pytest` — **233 passed, 0 failed**, 97% statement coverage of `backend/app`.
+- `ruff check` and `ruff format --check` — clean, 27 files.
+- `mypy --strict` — no issues in 18 source files.
+- Real `uvicorn` server — liveness, readiness, system, integrations and
+  `openapi.json` all 200; unknown route 404; correlation ID on every response;
+  no configured secret in any response body or in the server log.
+- **Live-mode startup refused three ways** (`LIVE_EXECUTION_ENABLED=true`,
+  `TRADING_MODE=live`, `SOLANA_EXECUTION_MODE=real`): exit code 1, server never
+  listened.
+
+### Fixed
+
+- **Injected settings were ignored by routes.** `create_app(settings)` attached
+  settings to `app.state`, but routes resolved them through the cached
+  process-wide `get_settings()`, so an application built with explicit settings
+  silently read the ambient environment instead. This was a correctness bug as
+  well as a test-isolation hazard; 15 tests exposed it. `get_settings_dep` now
+  resolves from the request's application state.
+- **A route-inventory test was silently vacuous.** FastAPI 0.165 nests included
+  routers in an internal `_IncludedRouter` rather than flattening them into
+  `app.routes`, so the test read an empty set and its "not mounted" assertions
+  could never fail. It now reads the generated OpenAPI schema (ADR-009).
+- **Over-redaction destroyed a diagnostic.** A startup log field named
+  `secrets_registered_for_redaction` matched the credential key patterns, so
+  the *count* was replaced with `***REDACTED***`. Renamed to
+  `redaction_registry_size`.
+
+### Security notes
+
+- Live execution remains unimplemented. The configuration guard refuses live
+  values; `test_no_live_execution_code` independently proves there is no live
+  code path for a flag to switch on.
+- Error bodies never echo submitted values (a rejected input may itself be a
+  credential), and never forward provider or internal detail.
+- Health and system endpoints expose no connection string, credential or
+  masked fragment of one. Integration status is reported as
+  `configured` / `not_configured` / `disabled`, with an explicit legend stating
+  that `configured` is **not** a claim that the integration was contacted.
+- The request log deliberately omits query strings, a common accidental carrier
+  of tokens.
+- Configuration refuses to start with the `.env.example` placeholder signing
+  key, or one shorter than 32 characters.
+
+### Known limitations
+
+- No database or Redis connection. Readiness reports both as
+  `not_yet_covered` rather than healthy.
+- No authentication: the health and system endpoints are unauthenticated. They
+  are designed to expose nothing sensitive, and auth arrives in M3.
+- `/api/v1/system` and `/api/v1/system/integrations` are not rate-limited.
+- Latency percentiles, background-task supervision and startup reconciliation
+  are configured for but not implemented (M10).
 
 ---
 

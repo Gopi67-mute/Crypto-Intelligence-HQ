@@ -1,0 +1,95 @@
+# ===========================================================================
+# Crypto Intelligence HQ -- Python tooling configuration
+#
+# This file configures pytest, ruff and mypy only. Runtime dependencies live in
+# backend/requirements*.txt and are installed via scripts/setup_backend.ps1
+# (see docs/DECISIONS.md ADR-005 for why pip alone is not sufficient).
+# ===========================================================================
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+# The backend package is importable as `app` without an editable install.
+pythonpath = ["backend"]
+testpaths = ["backend/tests"]
+asyncio_mode = "auto"
+addopts = [
+    "--strict-markers",
+    "--strict-config",
+    "-ra",
+]
+markers = [
+    "unit: isolated domain logic, no I/O",
+    "integration: requires a real external component (database, Redis, ...)",
+    "security: authentication, authorization, secret-leakage and replay tests",
+    "simulation: paper-execution and failure-injection scenarios",
+]
+filterwarnings = [
+    "error",
+    # Starlette's TestClient announces a future move to httpx2. Upstream
+    # migration notice, not a defect here.
+    "ignore:Using `httpx` with `starlette.testclient`:DeprecationWarning",
+    "ignore:Using `httpx` with `starlette.testclient`:UserWarning",
+]
+
+[tool.coverage.run]
+source = ["backend/app"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
+exclude_lines = [
+    "pragma: no cover",
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 88
+src = ["backend"]
+extend-exclude = [".venv", "frontend", "scripts"]
+
+[tool.ruff.lint]
+select = [
+    "E",      # pycodestyle errors
+    "W",      # pycodestyle warnings
+    "F",      # pyflakes
+    "I",      # import sorting
+    "N",      # pep8 naming
+    "UP",     # pyupgrade
+    "B",      # bugbear
+    "C4",     # comprehensions
+    "DTZ",    # flake8-datetimez -- enforces timezone-aware datetimes
+    "S",      # bandit security checks
+    "RET",    # return simplification
+    "SIM",    # simplify
+    "TID",    # tidy imports
+    "PTH",    # prefer pathlib
+    "RUF",    # ruff-specific
+]
+ignore = [
+    "E501",   # line length is handled by the formatter
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests legitimately use asserts and hard-coded fake credentials.
+"backend/tests/**" = ["S101", "S105", "S106", "S107"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "parents"
+
+[tool.mypy]
+python_version = "3.12"
+files = ["backend/app"]
+strict = true
+warn_unreachable = true
+warn_unused_ignores = true
+show_error_codes = true
+pretty = true
+# SQLAlchemy/Alembic arrive in M2; keep third-party gaps non-fatal.
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "tests.*"
+disallow_untyped_defs = false

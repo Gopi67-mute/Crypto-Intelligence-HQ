@@ -1,0 +1,72 @@
+# ===========================================================================
+# Crypto Intelligence HQ -- application configuration
+#
+# NON-SECRET structured settings only. Secrets belong in the git-ignored .env
+# (see .env.example). Anything in this file is committed and readable.
+#
+# Precedence (highest wins):
+#   explicit constructor argument  >  environment variable  >  .env  >  this
+#   file  >  model default
+#
+# Risk limits are deliberately NOT in this file. They live in
+# config/risk_limits.yaml, created in Milestone 4, so that operational
+# application settings and risk authority remain separately reviewable
+# (specification sec. 11, AGENTS.md sec. 6).
+# ===========================================================================
+
+# --- Application -----------------------------------------------------------
+app_name: "Crypto Intelligence HQ"
+app_env: development
+app_host: 127.0.0.1
+app_port: 8000
+
+# --- Logging ---------------------------------------------------------------
+log_level: INFO
+log_format: json
+
+# --- Trading safety --------------------------------------------------------
+# These are assertions, not switches. Configuration validation REFUSES to
+# start the application if any of them names a live mode. Live execution is
+# not implemented and cannot be enabled by editing this file.
+# See docs/DECISIONS.md ADR-003.
+trading_mode: paper
+live_execution_enabled: false
+solana_execution_mode: simulated
+
+# --- Market data -----------------------------------------------------------
+market_data:
+  # A quote older than this is stale. Stale data must block new entries
+  # (specification sec. 7, fail-closed).
+  max_quote_age_seconds: 30
+  max_candle_age_seconds: 120
+  default_candle_interval: 1m
+  request_timeout_seconds: 10
+
+# --- Outbound HTTP defaults ------------------------------------------------
+http:
+  connect_timeout_seconds: 5
+  read_timeout_seconds: 15
+  max_retries: 3
+  retry_backoff_seconds: 0.5
+  # Only idempotent reads are ever retried. Order and transaction operations
+  # are never blindly retried (AGENTS.md sec. 5).
+  retry_only_idempotent: true
+
+# --- Paper trading ---------------------------------------------------------
+# Assumptions used by the simulated execution engine, recorded explicitly so
+# simulated results are never mistaken for exchange-confirmed fills
+# (specification sec. 7). Consumed from Milestone 6.
+paper_trading:
+  starting_balance_usdt: "10000.00"
+  assumed_spread_bps: 5
+  assumed_slippage_bps: 10
+  taker_fee_bps: 10
+  maker_fee_bps: 2
+  assumed_latency_ms: 250
+  allow_partial_fills: true
+
+# --- Monitoring ------------------------------------------------------------
+monitoring:
+  health_check_interval_seconds: 30
+  # Latency percentiles reported by the metrics endpoint (specification sec. 13).
+  latency_percentiles: [50, 95, 99]

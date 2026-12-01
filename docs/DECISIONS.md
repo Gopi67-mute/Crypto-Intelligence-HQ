@@ -241,3 +241,109 @@ placeholder content (`src/app/page.tsx`, `globals.css`, the default SVGs in
 **Consequences.** Milestone 9 starts from a working, installed toolchain. The
 generated `frontend/README.md` still contains `create-next-app` boilerplate and
 is rewritten during Milestone 9, not now.
+
+---
+
+## ADR-007 — Secret redaction is enforced in the log formatter, not at call sites
+
+**Status:** Accepted
+
+**Context.** AGENTS.md §5 forbids logging secrets. The obvious implementation —
+remember not to log them, and redact fields named like credentials — fails in
+the cases that actually matter: a token interpolated into a message string, a
+credential echoed inside a provider's error body, a connection string inside an
+exception traceback, or a third-party library logging a URL with a key in it.
+None of those are caught by key-name matching, and all of them are caught only
+by code nobody re-reads.
+
+**Decision.** Two complementary passes, neither of which depends on the author
+of a log call doing anything:
+
+1. **By key name**, as a structlog processor: any event field whose key looks
+   like a credential is replaced, recursively.
+2. **By value**, in the logging *formatter*: every secret loaded from
+   configuration is registered in a `SecretRegistry` at startup and scrubbed
+   from the fully rendered output line.
+
+Pass 2 is the load-bearing one. It runs last, on the final text, so it covers
+tracebacks, foreign loggers and messages built by code that knows nothing about
+redaction. Overriding `ProcessorFormatter.format` is deliberate: it is the
+single point every log line passes through, so no caller can bypass it.
+
+Registration is automatic — `load_settings()` registers the configured secrets
+— so a new credential added to `Settings.secret_values()` is scrubbable without
+touching any logging code.
+
+Over-redaction is accepted as the safe failure mode, with a small allowlist for
+benign keys (`token_address`, `auth_method`, …) whose values are operationally
+useful. One such collision was found in testing: a field named
+`secrets_registered_for_redaction` had its *count* redacted, and was renamed.
+
+**Consequences.** Verified by tests that read what the handler actually emitted,
+including a secret inside a raised exception's traceback and one logged by a
+foreign logger. A secret shorter than 8 characters is not scrubbed, because
+blanking a short string would corrupt unrelated log text; configuration
+validation enforces a 32-character minimum on the signing key.
+
+---
+
+## ADR-008 — Safety enforcement lives outside Pydantic validators
+
+**Status:** Accepted
+
+**Context.** The live-execution guard (ADR-003) had to reject
+`TRADING_MODE=live`, `LIVE_EXECUTION_ENABLED=true` and
+`SOLANA_EXECUTION_MODE=real`. The natural place is a Pydantic validator or a
+`Literal["paper"]` type.
+
+**Decision.** Neither. The guard is a plain function,
+`enforce_safety_invariants(settings)`, called by `load_settings()` after
+structural validation. The three fields are typed as ordinary `str`/`bool`.
+
+Reasons:
+
+- A `Literal["paper"]` would reject a live value as a generic *type* error,
+  indistinguishable from a typo. The guard instead raises
+  `UnsafeConfigurationError` — a distinct type that cannot be swallowed by a
+  generic configuration handler — with a message naming every violation and
+  stating that enabling live trading requires an authorized code change.
+- Pydantic converts `ValueError`/`AssertionError` raised inside validators into
+  `ValidationError`, so a validator could not reliably surface a custom
+  exception type.
+- A plain function is directly unit-testable without constructing a model.
+
+The guard runs **before** the consistency checks, so a configuration that is
+both unsafe and incomplete reports the unsafe condition — the more serious one.
+Values are stripped and lower-cased first, which only ever widens acceptance of
+genuinely safe values (`" PAPER "` is paper) and can never admit a live one; 16
+live spellings are covered by tests.
+
+**Consequences.** Startup refusal is verified at three levels: the function, the
+`create_app` factory, and a real `uvicorn` process (exit code 1, never
+listened). A second guard, `test_no_live_execution_code`, scans the backend
+source for order-placement, signing and withdrawal calls, so the configuration
+guard is not the only thing standing between the repository and a live order.
+
+---
+
+## ADR-009 — Route inventory is asserted from the OpenAPI schema
+
+**Status:** Accepted (environment note)
+
+**Context.** A test asserts that only implemented endpoint groups are mounted,
+so the API never advertises a route whose milestone has not landed. The obvious
+implementation reads `app.routes`.
+
+**Decision.** Read `app.openapi()["paths"]` instead.
+
+FastAPI 0.165 does not flatten included routers into `app.routes`; it nests
+them in an internal `_IncludedRouter` whose `path` is `None`. A test reading
+`app.routes` therefore saw an empty set and would have passed vacuously for the
+"not mounted" half of its assertions. The schema is both stable across versions
+and the thing the test is actually about.
+
+**Consequences.** Recorded because it is a second instance of the pattern noted
+in ADR-006: the pinned dependency versions in this project are newer than the
+agent's training data, and API shape must be verified against the installed
+version rather than recalled. The failure mode here was a *silently weaker
+test*, not an error.

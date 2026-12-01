@@ -11,7 +11,7 @@ Status key: **done** · **in review** · **blocked** · **not started**
 | # | Milestone | Spec deliverables | Status |
 | --- | --- | --- | --- |
 | M0 | Repository foundation and environment baseline | 1, 24 (partial) | **done** |
-| M1 | Backend core: config, logging, errors, app factory, health | 3, 8, 21 | not started |
+| M1 | Backend core: config, logging, errors, app factory, health | 3, 8, 21 | **done** |
 | M2 | Persistence: models, migrations, Redis client | 4, 5, 6, 7 | not started |
 | M3 | Authentication and authorization foundation | 9 | not started |
 | M4 | Deterministic risk engine | 15 | not started |
@@ -46,21 +46,35 @@ replaced (ADR-006).
 **Exit criteria:** environment inspected and recorded; no secrets tracked;
 dependency install reproducible and verified by command. **Met.**
 
-## M1 — Backend core
+## M1 — Backend core — **done**
 
-`backend/app/core/`: settings loaded from `.env` + `config/config.yaml` with
-startup validation that fails closed on live-execution values (ADR-003);
-structured JSON logging with correlation IDs and secret redaction; typed
-exception hierarchy and consistent error envelope; FastAPI app factory;
-dependency-injection wiring; `/api/v1/health` and `/api/v1/system`; graceful
-shutdown.
+Delivered: settings loaded from environment, `.env` and `config/config.yaml`
+with startup validation that fails closed on live-execution values (ADR-003);
+structured JSON logging with correlation IDs and two-layer secret redaction
+(ADR-007); typed exception hierarchy and a single error envelope; FastAPI
+application factory with graceful shutdown; dependency-injection wiring;
+component health registry; `/api/v1/health`, `/api/v1/health/ready`,
+`/api/v1/system`, `/api/v1/system/integrations`.
 
-**Tests:** configuration validation accepts safe config and rejects live-mode,
-missing-secret and malformed input; health endpoint shape; log redaction of
-secret-shaped values; app starts and shuts down cleanly.
+**Verified by command:**
+
+- `pytest` — **233 passed**, 0 failed, 97% statement coverage of `backend/app`.
+- `ruff check` / `ruff format --check` — clean.
+- `mypy --strict` — no issues in 18 source files.
+- Real `uvicorn` server — all endpoints 200/404 as specified, correlation ID
+  returned on every response, no configured secret in any response body or in
+  the server log.
+- Live-mode startup refused three ways (`LIVE_EXECUTION_ENABLED=true`,
+  `TRADING_MODE=live`, `SOLANA_EXECUTION_MODE=real`): exit code 1, server never
+  listened.
 
 **Exit criteria:** `uvicorn` serves a passing health check; configuration
-validation proven to fail closed.
+validation proven to fail closed. **Both met.**
+
+**Deliberately out of scope,** per the M1 boundary: no database or Redis
+connection, no authentication, no risk engine, no trading logic. The database
+and Redis are declared `not_yet_covered` by the readiness endpoint rather than
+reported healthy.
 
 ## M2 — Persistence
 

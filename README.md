@@ -40,7 +40,7 @@ Foundation v1.0 is being built in reviewable milestones. Current state:
 | Milestone | Status |
 | --- | --- |
 | M0 — Repository foundation and environment baseline | ✅ done |
-| M1 — Backend core (config, logging, health) | ⬜ not started |
+| M1 — Backend core (config, logging, health) | ✅ done |
 | M2 — Persistence (models, migrations, Redis) | ⬜ not started |
 | M3 — Authentication foundation | ⬜ not started |
 | M4 — Deterministic risk engine | ⬜ not started |
@@ -53,9 +53,10 @@ Foundation v1.0 is being built in reviewable milestones. Current state:
 
 Full plan: [`docs/MILESTONES.md`](docs/MILESTONES.md).
 
-**There is no running backend yet.** The commands below set up and verify the
-development environment; application run commands arrive with M1. Nothing in
-this README describes functionality that does not exist.
+The backend starts and serves health and system endpoints. It does **not** yet
+connect to PostgreSQL or Redis, authenticate anyone, or contain any risk,
+approval or trading logic. Nothing in this README describes functionality that
+does not exist.
 
 ---
 
@@ -165,6 +166,66 @@ npm install
 
 ---
 
+## Running the backend
+
+### Validate configuration first
+
+```powershell
+$env:PYTHONPATH = "backend"
+.\.venv\Scripts\python.exe -m app.core.config
+```
+
+Prints a non-secret summary and exits 0 when the configuration is valid and
+safe, or 1 when the application would refuse to start. Usable as a deployment
+gate.
+
+### Start the development server
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --app-dir backend
+```
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/v1/health` | Liveness. 200 whenever the process serves. Performs no dependency I/O, so a database outage cannot cause a restart loop. |
+| `GET /api/v1/health/ready` | Readiness. 503 when a required component is unhealthy. Lists components with no check yet, so it is not misread. |
+| `GET /api/v1/system` | Build, environment and safety posture. |
+| `GET /api/v1/system/integrations` | Which integrations have credentials. Status words only — never a credential. |
+| `GET /docs` | Interactive API documentation. |
+
+Every response carries an `X-Correlation-ID` header matching the `correlation_id`
+on that request's log lines.
+
+If configuration is invalid — or requests live execution — the server **does
+not start**. That is intended:
+
+```powershell
+$env:LIVE_EXECUTION_ENABLED = "true"
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend
+# UnsafeConfigurationError: Refusing to start ... exit code 1, never listens
+```
+
+## Testing
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest                       # whole suite
+.\.venv\Scripts\python.exe -m pytest -m security            # security tests only
+.\.venv\Scripts\python.exe -m pytest --cov=app              # with coverage
+```
+
+Markers: `unit`, `integration`, `security`, `simulation`.
+
+No test places a real order, broadcasts a real Solana transaction, requires
+real money, or needs live trading permissions.
+
+Lint and type checks:
+
+```powershell
+.\.venv\Scripts\python.exe -m ruff check backend
+.\.venv\Scripts\python.exe -m ruff format backend
+.\.venv\Scripts\python.exe -m mypy
+```
+
 ## Verifying the environment
 
 ```powershell
@@ -188,10 +249,19 @@ a pass. Exit code 0 means all required checks passed.
 ├── CHANGELOG.md                Meaningful changes and migration notes
 ├── .env.example                Example environment file (fake placeholders only)
 ├── .gitignore                  Secrets, keys, build output and local data excluded
+├── pyproject.toml              pytest, coverage, ruff and mypy configuration
+├── config/
+│   └── config.yaml             Non-secret structured settings
 ├── backend/
 │   ├── requirements.txt        Runtime dependencies (range-constrained)
 │   ├── requirements-dev.txt    Test and static-analysis dependencies
-│   └── requirements.lock.txt   Exact resolved versions
+│   ├── requirements.lock.txt   Exact resolved versions
+│   ├── app/
+│   │   ├── main.py             ASGI entry point (uvicorn target)
+│   │   ├── dependencies.py     FastAPI dependency providers
+│   │   ├── core/               Config, logging, secrets, errors, health, factory
+│   │   └── api/v1/             Versioned HTTP surface
+│   └── tests/                  Test suite (unit, security, ...)
 ├── docs/
 │   ├── SPEC_FOUNDATION_V1.md   Governing specification (source of truth)
 │   ├── DECISIONS.md            Architecture decision record
@@ -202,9 +272,10 @@ a pass. Exit code 0 means all required checks passed.
     └── verify_env.py           Environment verification
 ```
 
-Backend application packages (`core`, `market_intelligence`, `risk`,
-`approvals`, `trading`, …) are created in M1 and after, so that no directory
-exists without working, tested code in it.
+The remaining domain packages (`market_intelligence`, `meme_intelligence`,
+`smart_money`, `security`, `ai_engine`, `risk`, `approvals`, `trading`,
+`portfolio`, `notifications`, `monitoring`) are created by the milestones that
+implement them, so no directory exists without working, tested code in it.
 
 ---
 
