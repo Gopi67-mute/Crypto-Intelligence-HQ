@@ -42,6 +42,15 @@ credentials.json
 gcloud-*.json
 
 # --- Python ----------------------------------------------------------------
+#
+# Build-artefact directory names are ANCHORED with a leading slash so they
+# match only at the repository root. Unanchored, a bare `lib/` or `data/`
+# matches at EVERY depth and silently excludes legitimate source directories
+# such as frontend/src/lib/ or backend/tests/data/. A dropped source file is
+# far worse than a committed build artefact, because git reports nothing.
+#
+# This is the same mistake that a bare `secrets.*` made above: it matched
+# backend/app/core/secrets.py and excluded it from a commit.
 __pycache__/
 *.py[cod]
 *$py.class
@@ -49,21 +58,21 @@ __pycache__/
 .Python
 .venv/
 venv/
-env/
-ENV/
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
-share/python-wheels/
+/env/
+/ENV/
+/build/
+/develop-eggs/
+/dist/
+/downloads/
+/eggs/
+/.eggs/
+/lib/
+/lib64/
+/parts/
+/sdist/
+/var/
+/wheels/
+/share/python-wheels/
 *.egg-info/
 .installed.cfg
 *.egg
@@ -88,9 +97,12 @@ htmlcov/
 nosetests.xml
 
 # --- Node / Next.js --------------------------------------------------------
+# `out/` is Next.js static-export output. Anchored to the frontend app so it
+# cannot swallow a source directory that happens to be named `out`.
 node_modules/
 .next/
-out/
+/out/
+/frontend/out/
 .turbo/
 .swc/
 *.tsbuildinfo
@@ -102,20 +114,23 @@ next-env.d.ts
 .vercel
 
 # --- Databases and local data ---------------------------------------------
+# `/data/`, `/backups/` and `/logs/` are the operational directories at the
+# repository root. Anchored, so that source and fixture directories such as
+# backend/tests/data/ or backend/app/market_intelligence/data/ stay tracked.
 *.sqlite
 *.sqlite3
 *.db
 *.dump
 *.sql.gz
-pgdata/
-data/
-!data/.gitkeep
-backups/
-!backups/.gitkeep
+/pgdata/
+/data/
+!/data/.gitkeep
+/backups/
+!/backups/.gitkeep
 
 # --- Logs ------------------------------------------------------------------
-logs/
-!logs/.gitkeep
+/logs/
+!/logs/.gitkeep
 *.log
 npm-debug.log*
 yarn-debug.log*

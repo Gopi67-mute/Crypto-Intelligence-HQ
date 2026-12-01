@@ -90,6 +90,30 @@ belong to later milestones and are deliberately absent.
   `secrets_registered_for_redaction` matched the credential key patterns, so
   the *count* was replaced with `***REDACTED***`. Renamed to
   `redaction_registry_size`.
+- **`.gitignore` was silently excluding source files.** The M0 pattern
+  `secrets.*` matched `backend/app/core/secrets.py` — the redaction module,
+  the most security-critical file in M1 — so it was absent from the staged
+  file list. Replaced with root-anchored secret *data* patterns
+  (`/secrets.json`, `/secrets.yaml`, …).
+
+  An audit for the same class of fault found more latent cases: unanchored
+  `lib/`, `data/`, `build/`, `dist/`, `env/`, `ENV/`, `out/`, `var/` and
+  friends match at every depth, so `frontend/src/lib/` (a standard Next.js
+  directory M9 will create) and `backend/tests/data/` fixtures would have been
+  dropped too. All build-artefact directory names are now anchored to the
+  repository root. Verified in both directions: conventional source paths are
+  tracked, and `.env`, keys, wallets, caches, `node_modules`, `.venv`,
+  `/data/`, `/logs/`, `/backups/` and build output remain ignored.
+
+  This fault class is worth naming: git reports nothing when a file is
+  ignored, so a dropped source file is invisible in `git status` and survives
+  review. It is more dangerous than a committed build artefact.
+
+  It also had a second, quieter effect: **ruff honours `.gitignore`**, so
+  `secrets.py` was being skipped by lint and format checks as well
+  (`ruff format --check` covered 27 of 28 files). With the ignore rules fixed
+  it is back in scope and passes. mypy does not honour `.gitignore`, so strict
+  type checking had covered it throughout.
 
 ### Security notes
 

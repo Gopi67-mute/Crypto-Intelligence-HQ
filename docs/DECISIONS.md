@@ -347,3 +347,53 @@ in ADR-006: the pinned dependency versions in this project are newer than the
 agent's training data, and API shape must be verified against the installed
 version rather than recalled. The failure mode here was a *silently weaker
 test*, not an error.
+
+---
+
+## ADR-010 — Product direction: a multi-agent intelligence platform, not a trading bot
+
+**Status:** Accepted (restated by the project owner, 2026-12-01)
+
+**Context.** Specification §1 states the objective is "not to build a simple
+trading bot" but "a complete cryptocurrency intelligence and trading
+application". The owner has restated this more specifically: Crypto
+Intelligence HQ is an **AI-powered, multi-agent crypto intelligence and
+automation platform** — not merely a dashboard, and not a single-purpose
+trading bot.
+
+**Decision.** Design decisions are evaluated against that framing. Concretely:
+
+- The ten Intelligence Engine modules (§3 Layer C) are **cooperating agents**
+  behind typed interfaces, not helper functions inside one scanner. Discovery,
+  security analysis, technical analysis, AI research, signal generation,
+  portfolio and orchestration remain independently runnable and independently
+  testable.
+- The Trade Orchestrator coordinates agents; it does not absorb them.
+- Automation is a first-class concern: scheduled scanning, continuous
+  monitoring and protective-exit supervision run without a human present and
+  without the dashboard being open.
+- The dashboard is one *interface* to the platform, alongside Telegram and the
+  API — never the system of record and never the place logic lives.
+- `ai_engine` is a provider-abstracted agent layer (Claude and OpenAI behind
+  one interface with structured-output validation), not scattered SDK calls.
+
+**This changes none of the safety boundaries, which are not negotiable:**
+
+- Paper trading only; Solana execution simulated; no live execution code path
+  (ADR-003, ADR-008).
+- Deterministic risk controls hold final authority. AI output is untrusted
+  input and may never set or override a risk limit, authorize a trade, or
+  execute an order.
+- Every trade entry requires explicit human authorization. No agent, scanner,
+  scheduled task, endpoint or bot command may bypass it.
+- Fail closed.
+
+"Multi-agent" and "automation" describe how *intelligence* is produced and how
+*monitoring* runs. Neither extends to *authorization*. More autonomy upstream
+raises, rather than lowers, the importance of the human-approval gate, because
+more proposals will arrive without a human having initiated them.
+
+**Consequences.** Milestone scope is unchanged; the plan in
+[MILESTONES.md](MILESTONES.md) already allocates each engine module its own
+package and tests. This ADR exists so that a later milestone does not quietly
+collapse the agent modules into a monolithic scanner for convenience.
