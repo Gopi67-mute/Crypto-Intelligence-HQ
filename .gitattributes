@@ -1,0 +1,75 @@
+# ===========================================================================
+# Crypto Intelligence HQ -- line-ending and diff normalization
+#
+# Without this file, `core.autocrlf=true` on Windows rewrites line endings on
+# every checkin, producing "LF will be replaced by CRLF" warnings and spurious
+# whole-file diffs. Normalizing here keeps the repository stable and keeps
+# audit diffs readable.
+# ===========================================================================
+
+# Default: treat as text, store LF in the repository, check out native on Windows.
+* text=auto
+
+# --- Source and configuration: always LF in the repository -----------------
+*.py        text eol=lf
+*.pyi       text eol=lf
+*.ts        text eol=lf
+*.tsx       text eol=lf
+*.js        text eol=lf
+*.jsx       text eol=lf
+*.mjs       text eol=lf
+*.cjs       text eol=lf
+*.json      text eol=lf
+*.css       text eol=lf
+*.scss      text eol=lf
+*.html      text eol=lf
+*.md        text eol=lf
+*.yaml      text eol=lf
+*.yml       text eol=lf
+*.toml      text eol=lf
+*.ini       text eol=lf
+*.cfg       text eol=lf
+*.sql       text eol=lf
+*.txt       text eol=lf
+*.env.example text eol=lf
+.gitignore  text eol=lf
+.gitattributes text eol=lf
+Dockerfile  text eol=lf
+*.sh        text eol=lf
+
+# --- Windows-native scripts: CRLF ------------------------------------------
+# PowerShell is the project's primary shell on the locked Windows target.
+*.ps1       text eol=crlf
+*.psm1      text eol=crlf
+*.psd1      text eol=crlf
+*.bat       text eol=crlf
+*.cmd       text eol=crlf
+
+# --- Binary: never touched, never diffed -----------------------------------
+*.png       binary
+*.jpg       binary
+*.jpeg      binary
+*.gif       binary
+*.webp      binary
+*.ico       binary
+*.pdf       binary
+*.woff      binary
+*.woff2     binary
+*.ttf       binary
+*.otf       binary
+*.zip       binary
+*.gz        binary
+*.db        binary
+*.sqlite3   binary
+*.pyc       binary
+*.pyd       binary
+*.dll       binary
+*.so        binary
+
+# --- Generated lockfiles: keep them out of review diffs --------------------
+# They are committed for reproducibility but are machine-generated and noisy.
+package-lock.json      text eol=lf linguist-generated=true -diff
+requirements.lock.txt  text eol=lf linguist-generated=true -diff
+
+# --- SVG is text, but diffing it is rarely useful --------------------------
+*.svg       text eol=lf -diff

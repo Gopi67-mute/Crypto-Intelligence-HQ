@@ -1,0 +1,138 @@
+# ---------------------------------------------------------------------------
+# Crypto Intelligence HQ -- repository ignore rules
+#
+# SAFETY: secrets, keys, local databases and user data must never be committed.
+# Only .env.example (fake placeholders) is tracked.
+# ---------------------------------------------------------------------------
+
+# --- Secrets and local configuration --------------------------------------
+.env
+.env.*
+!.env.example
+*.env
+secrets/
+secrets.*
+config/local.*
+config/*.local.yaml
+config/*.local.yml
+
+# --- Keys, wallets, credentials -------------------------------------------
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore
+*.jks
+id_rsa*
+*wallet*.json
+*keypair*.json
+solana-keypair*
+binance-keys*
+service-account*.json
+credentials.json
+gcloud-*.json
+
+# --- Python ----------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+ENV/
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+pip-log.txt
+pip-delete-this-directory.txt
+
+# --- Python tooling caches -------------------------------------------------
+.pytest_cache/
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.ruff_cache/
+.tox/
+.nox/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+*.cover
+.hypothesis/
+nosetests.xml
+
+# --- Node / Next.js --------------------------------------------------------
+node_modules/
+.next/
+out/
+.turbo/
+.swc/
+*.tsbuildinfo
+next-env.d.ts
+.npm
+.yarn/
+.pnp.*
+.eslintcache
+.vercel
+
+# --- Databases and local data ---------------------------------------------
+*.sqlite
+*.sqlite3
+*.db
+*.dump
+*.sql.gz
+pgdata/
+data/
+!data/.gitkeep
+backups/
+!backups/.gitkeep
+
+# --- Logs ------------------------------------------------------------------
+logs/
+!logs/.gitkeep
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# --- Local runtime artefacts ----------------------------------------------
+tmp/
+.tmp/
+.cache/
+*.pid
+*.seed
+*.pid.lock
+
+# --- Editors and OS --------------------------------------------------------
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.example.json
+.idea/
+*.swp
+*.swo
+*~
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+.DS_Store
+
+# --- Agent / assistant local state ----------------------------------------
+.claude/settings.local.json

@@ -1,0 +1,48 @@
+# ===========================================================================
+# Crypto Intelligence HQ -- backend runtime dependencies
+#
+# Interpreter: Python 3.12 (see docs/DECISIONS.md ADR-001)
+#
+# DO NOT install this file directly. Use the setup script:
+#
+#   .\scripts\setup_backend.ps1
+#
+# SQLAlchemy must additionally be rebuilt without its Cython extensions on this
+# machine (Windows Smart App Control blocks the compiled .pyd files -- see
+# docs/DECISIONS.md ADR-005). Installing this file on its own leaves SQLAlchemy
+# in a state where `import sqlalchemy` fails unpredictably.
+#
+# Dependencies are range-constrained here and the exact resolved versions are
+# recorded in backend/requirements.lock.txt for reproducible installs.
+# Every entry below is justified; do not add a dependency without a reason.
+# ===========================================================================
+
+# --- Web framework and server ---------------------------------------------
+fastapi>=0.115,<1.0              # locked backend framework (spec sec. 2)
+uvicorn[standard]>=0.32,<1.0     # ASGI server; [standard] adds websockets + httptools
+
+# --- Validation and configuration -----------------------------------------
+pydantic>=2.9,<3.0               # validated API and domain boundaries
+pydantic-settings>=2.6,<3.0      # typed settings from .env with startup validation
+PyYAML>=6.0,<7.0                 # config/config.yaml, config/risk_limits.yaml
+python-dotenv>=1.0,<2.0          # .env loading for CLI tooling and Alembic
+
+# --- Persistence -----------------------------------------------------------
+SQLAlchemy[asyncio]>=2.0,<3.0    # ORM, spec sec. 8 -- install pure-Python, see ADR-005
+asyncpg>=0.30,<1.0               # async PostgreSQL driver
+alembic>=1.14,<2.0               # migration-based schema changes, spec sec. 8
+greenlet>=3.1,<4.0               # required by SQLAlchemy's asyncio bridge
+
+# --- Cache and coordination ------------------------------------------------
+redis>=5.2,<7.0                  # cache, background coordination, event fan-out
+
+# --- Outbound HTTP ---------------------------------------------------------
+httpx>=0.28,<1.0                 # single async HTTP client for all adapters
+tenacity>=9.0,<10.0              # bounded retries with backoff (idempotent calls only)
+
+# --- Security --------------------------------------------------------------
+argon2-cffi>=23.1,<26.0          # password hashing
+PyJWT>=2.10,<3.0                 # access and refresh tokens
+
+# --- Logging ---------------------------------------------------------------
+structlog>=24.4,<26.0            # structured logs with correlation IDs

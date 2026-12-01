@@ -1,0 +1,25 @@
+# ===========================================================================
+# Crypto Intelligence HQ -- backend development and test dependencies
+#
+#   .\.venv\Scripts\python.exe -m pip install -r backend/requirements-dev.txt
+#
+# Includes the runtime set. Tests must never require real money, live trading
+# permissions, or real Solana broadcasts (spec sec. 12).
+# ===========================================================================
+
+-r requirements.txt
+
+# --- Test framework --------------------------------------------------------
+pytest>=8.3,<9.0
+pytest-asyncio>=0.24,<2.0        # async unit and integration tests
+pytest-cov>=6.0,<8.0             # coverage reporting
+
+# --- Test doubles for external services -----------------------------------
+respx>=0.22,<1.0                 # mock httpx calls: Binance, Solscan, RugCheck, Telegram
+fakeredis>=2.26,<3.0             # Redis-backed tests without a live server (ADR-002)
+freezegun>=1.5,<2.0              # deterministic proposal expiry and token TTL tests
+
+# --- Static analysis -------------------------------------------------------
+ruff>=0.8,<1.0                   # lint and format
+mypy>=1.13,<2.0                  # type checking of public interfaces
+types-PyYAML>=6.0,<7.0

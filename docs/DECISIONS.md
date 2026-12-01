@@ -1,0 +1,243 @@
+# Architecture Decision Record — Crypto Intelligence HQ
+
+Decisions are append-only. Superseded entries stay, marked **Superseded**.
+Locked decisions from [SPEC_FOUNDATION_V1.md](SPEC_FOUNDATION_V1.md) §2 are not
+re-litigated here; this file records the implementation choices the
+specification leaves open, plus environment constraints discovered on the
+target machine.
+
+---
+
+## ADR-000 — Environment baseline (recorded 2026-11-30)
+
+Inspection of the target Windows machine, performed before any file was
+written. Verified by command, not assumed.
+
+| Component | Found | Notes |
+| --- | --- | --- |
+| OS | Windows 11 Home Single Language 10.0.26300 | Matches locked environment |
+| Python | 3.15.0 (default), 3.14, 3.12 available | See ADR-001 |
+| Node.js | v24.14.1 | Supports Next.js 15 |
+| npm | 11.10.0 | |
+| Git | 2.52.0.windows.1 | Repository initialized at Milestone 0 |
+| PostgreSQL | 17, service `postgresql-x64-17`, **Running** | Native install, port 5432 |
+| Redis | **Not installed** | See ADR-002 |
+| Docker | **Not installed** | See ADR-002 |
+
+PostgreSQL `pg_hba.conf` uses `scram-sha-256` for all local and loopback
+connections. A password is therefore required. The password must be placed in
+the git-ignored `.env` by the project owner; it is never requested in chat, and
+never written to source, logs or documentation.
+
+The repository contained only `AGENTS.md` before Milestone 0. **No existing
+work conflicted with the specification and nothing was deleted, renamed or
+overwritten.**
+
+---
+
+## ADR-001 — Backend runs on Python 3.12, not the system default 3.15
+
+**Status:** Accepted
+
+**Context.** Three interpreters are installed; `python` resolves to 3.15.0.
+The backend stack (SQLAlchemy, asyncpg, pydantic-core, argon2, and the native
+test tooling) depends on compiled extension modules. Python 3.15 is too recent
+for several of these to ship prebuilt Windows wheels, which forces source
+builds that need a C/Rust toolchain and are a recurring source of
+hard-to-diagnose install failures.
+
+**Decision.** Create the backend virtual environment at `.venv` explicitly from
+Python 3.12 (`py -3.12 -m venv .venv`). Never rely on the bare `python` on
+`PATH`.
+
+**Consequences.** Reproducible installs from prebuilt wheels; a documented,
+pinned interpreter. Contributors must have 3.12 available. Revisit when the
+dependency set publishes 3.15 wheels.
+
+---
+
+## ADR-002 — Redis and Docker are absent; Redis integration ships fail-closed
+
+**Status:** Accepted (owner action required to complete)
+
+**Context.** The specification locks Redis as the cache and background-job
+coordinator (§2, §3 Layer E) and lists Docker Compose for local infrastructure
+as deliverable 23 (§14). Neither Redis nor Docker is installed on this machine,
+and there is no official native Windows build of Redis.
+
+**Decision.**
+
+1. Redis is integrated behind a client wrapper whose health check reports an
+   explicit `UNAVAILABLE` status with a reason. It never fabricates success.
+2. Consistent with the fail-closed rule (§7), an unavailable Redis **blocks new
+   trade proposals and new entries**. It does not degrade silently and does not
+   fall back to an in-process cache for anything risk- or approval-related.
+3. Docker Compose is still authored as the specified local-infrastructure
+   deliverable, providing Redis. PostgreSQL 17 already runs natively on 5432,
+   so the Compose PostgreSQL service is optional and published on an alternate
+   port to avoid colliding with the native service.
+
+**Owner action required.** Install one Redis provider before the Foundation
+acceptance criterion "Redis connects successfully" can be met. Recommended:
+Docker Desktop, which also satisfies deliverable 23. Alternatives: Memurai
+(native Windows service) or WSL2 + `redis-server`.
+
+**Consequences.** Milestones can proceed and be tested before Redis exists, but
+Foundation v1.0 cannot be declared complete until a real connection is
+verified.
+
+---
+
+## ADR-003 — Live execution requires a code change, not a configuration flag
+
+**Status:** Accepted
+
+**Context.** §11 requires that live execution "must not be enabled by changing
+one ordinary configuration value", and AGENTS.md §2 forbids live trading
+outright.
+
+**Decision.** No live order-placement or real-swap code path exists in the
+repository at all — there is nothing for a flag to switch on. The execution
+interface has exactly two implementations: paper (Binance) and simulated
+(Solana). `TRADING_MODE`, `LIVE_EXECUTION_ENABLED` and `SOLANA_EXECUTION_MODE`
+exist as redundant startup assertions: configuration validation **refuses to
+start** the application if any of them is set to a live value, rather than
+honouring it.
+
+**Consequences.** Enabling live trading would require writing a new adapter,
+wiring it, and removing the startup assertions — a reviewable change requiring
+separate explicit authorization, not a one-line edit.
+
+---
+
+## ADR-004 — Exact decimal arithmetic for all financial quantities
+
+**Status:** Accepted
+
+**Context.** AGENTS.md §5 requires exact-decimal representation for money,
+quantities, fees and tick/step calculations.
+
+**Decision.** `decimal.Decimal` end to end: `NUMERIC` columns in PostgreSQL,
+Pydantic fields typed `Decimal` with string serialization at the API boundary,
+and no `float` in sizing, fee, P&L or exposure code. Exchange filters (tick
+size, step size, minimum notional) are applied with `Decimal.quantize` and
+explicit rounding direction.
+
+**Consequences.** Slightly more verbose code; no silent accumulation of binary
+floating-point error in accounting. Frontend receives decimal strings and must
+not coerce them to JavaScript `number` for arithmetic.
+
+---
+
+## ADR-005 — SQLAlchemy is installed pure-Python because Smart App Control blocks its compiled modules
+
+**Status:** Accepted
+
+> **Supersedes the first revision of this ADR.** That revision concluded the
+> block was a transient first-touch reputation check whose remedy was "retry
+> the command". **That conclusion was wrong** and is corrected below. It is
+> recorded here rather than deleted, because the faulty reasoning — treating an
+> intermittent failure as self-healing — is exactly the kind of mistake that
+> must not be repeated against an exchange or risk component.
+
+**Context.** Smart App Control is **enabled** on this machine
+(`HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy\VerifiedAndReputablePolicyState = 1`,
+`SAC_EnforcementReason = 1`). It blocks unsigned compiled binaries that lack
+established cloud reputation. Importing SQLAlchemy's Cython extensions failed
+with:
+
+```
+ImportError: DLL load failed while importing _util_cy:
+An Application Control policy has blocked this file.
+```
+
+Observed sequence, all by command:
+
+| Attempt | Result |
+| --- | --- |
+| 1 | `_result_cy` blocked |
+| 2–4 | passed, Cython extensions reported active |
+| 5 | `_util_cy` blocked (also breaking `alembic`, which imports SQLAlchemy) |
+| 6–7 | `_util_cy` still blocked — **retrying did not clear it** |
+
+The block moves between modules and does not reliably clear, so it is neither
+transient nor diagnosable as a dependency-version fault. Rust-built
+`pydantic_core` and `asyncpg`'s compiled protocol modules were never blocked.
+
+**Decision.** Install SQLAlchemy as pure Python and remove the compiled modules
+from the equation entirely:
+
+```powershell
+$env:DISABLE_SQLALCHEMY_CEXT = '1'
+pip install --force-reinstall --no-deps --no-binary SQLAlchemy "SQLAlchemy==2.1.9"
+```
+
+This is viable because SQLAlchemy ships a pure-Python `.py` counterpart beside
+every one of its eight compiled modules (verified individually), and
+`DISABLE_SQLALCHEMY_CEXT` is the upstream-supported build switch. The result is
+a `py3-none-any` wheel containing no `.pyd` files.
+
+This step is **required**, not optional: a plain
+`pip install -r backend/requirements.txt` reinstalls the binary wheel and
+reintroduces the fault. It is therefore encoded in
+`scripts/setup_backend.ps1`, which is the only supported install path, and
+`scripts/verify_env.py` reports which variant is active.
+
+Smart App Control is **not** disabled. On Windows 11 turning it off is
+effectively one-way (re-enabling requires a Windows reset), and it protects the
+machine that will hold exchange API credentials.
+
+**Consequences.**
+
+- SQLAlchemy runs without its C-speed result/row processing. For a local,
+  single-operator dashboard this is an acceptable trade; it is a correctness-
+  and security-preserving choice, consistent with specification §17
+  ("correctness before speed").
+- Verified stable: 13/13 checks passing on four consecutive runs, exit code 0.
+- `asyncpg` still relies on compiled modules and has **no** pure-Python
+  fallback. It is currently unblocked, but if Smart App Control ever blocks it,
+  the fallback is `psycopg` (psycopg3), which can use the `libpq.dll` already
+  present from the local PostgreSQL 17 install. Recorded here so the option is
+  not rediscovered under pressure.
+- A `DLL load failed ... Application Control policy` error elsewhere must be
+  investigated, never retried-and-assumed-fixed, and never reported as a pass.
+
+---
+
+## ADR-006 — The pre-existing Next.js 16 scaffold is adopted, not replaced
+
+**Status:** Accepted
+
+**Context.** A `frontend/` directory appeared in the repository between
+Milestone 0 sessions, created outside this agent's work by
+`create-next-app`. It contains Next.js **16.4.6**, React **19.3.0**, Tailwind
+CSS **4.3.3**, TypeScript, ESLint, an `src/app` App Router tree with the
+default starter page, and an installed `node_modules`. AGENTS.md §3 requires
+existing user work to be preserved and conflicts to be reported rather than
+silently resolved.
+
+**Assessment against the specification.** The scaffold *matches* the locked
+decisions in §2 (Next.js + TypeScript) and the §3 Layer A requirement for
+Tailwind CSS. It is not a conflict. It is a head start on Milestone 9.
+
+**Decision.** Adopt it in place. Milestone 9 will build the design system and
+the 21 navigation pages on top of this scaffold, replacing only the generated
+placeholder content (`src/app/page.tsx`, `globals.css`, the default SVGs in
+`public/`). Nothing is deleted or regenerated before then, and
+`create-next-app` will not be re-run.
+
+**Two constraints this imposes, both load-bearing for Milestone 9:**
+
+1. `frontend/AGENTS.md` — auto-generated and re-added by `next dev` — states
+   that this Next.js version has breaking changes relative to model training
+   data, and that the bundled documentation at
+   `frontend/node_modules/next/dist/docs/` must be read before writing frontend
+   code. **Milestone 9 must begin by reading those bundled docs**, not by
+   writing components from memory. Next.js 16 is newer than this agent's
+   knowledge cutoff.
+2. `frontend/AGENTS.md` is regenerated by `next dev`, so it is committed
+   alongside the work rather than fought with.
+
+**Consequences.** Milestone 9 starts from a working, installed toolchain. The
+generated `frontend/README.md` still contains `create-next-app` boilerplate and
+is rewritten during Milestone 9, not now.
